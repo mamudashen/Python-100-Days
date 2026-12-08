@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>学习记录</title>
+
+  <style>
+    .panel {
+      border: 1px solid #ddd;
+      padding: 16px;
+    }
+  </style>
+</head>
+
+<body>
+    <section class="panel">
+        <button id="generate">生成学习周报</button>
+        <pre id="report"></pre>
+    </section>
+
+    <section class="panel">
+        <button id="query">查看本周统计</button>
+        <pre id="report2"></pre>
+    </section>
+
+    <section class="panel">
+        <form id="record-form">
+        <label>科目 <input id="subject" required></label>
+        <label>分钟数 <input id="min" type="number" min="1" step="1" required></label>
+        <button type="submit">保存记录</button>
+        </form>
+        <p id="save-result"></p>
+    </section>
+    
+
+
+    <script>
+    const button2 = document.querySelector("#query");
+    const report2 = document.querySelector("#report2");
+    async function loadweekstats(){
+            button2.disabled = true;
+            report2.textContent = "正在生成……";
+            try {
+            const lines = [];
+            const rows = await fetch("/api/record/stats/by-day/week");   
+            // fetch 收到 404、500 等响应时不会自动抛出错误，所以这里手动检查
+            // 这一行类似 Python 里的 response.raise_for_status()
+            if (!rows.ok) throw new Error(`HTTP ${rows.status}`);
+            const week_date = await rows.json();
+            for (const [minutes, day, count] of week_date) {
+                lines.push(`${day}：学习 ${minutes} 分钟，共 ${count} 条`);
+                }
+
+            report2.textContent = lines.length ? lines.join("\n") : "最近七天没有记录。";
+
+            } catch (error) {
+            // 请求失败、HTTP 状态异常或 JSON 解析失败时，在页面上显示错误
+            report2.textContent = "请求失败：" + error.message;
+            } finally {
+            // 不管成功还是失败，都恢复按钮，让用户可以再次点击
+            button2.disabled = false;
+            }
+        };
+    button2.onclick = loadweekstats;
+
+    </script>
+
+
+    <script>
+    // 根据 HTML 元素的 id,找到「生成」按钮和显示周报的区域
+    const button1 = document.querySelector("#generate");
+    const report = document.querySelector("#report");
+    // 定义点击按钮时做什么。只有点击后，才执行这个函数
+    button1.onclick = async () => {
+        // 请求还没完成时禁用按钮，避免连续点击重复发送请求
+        button1.disabled = true;
+        report.textContent = "正在生成……";
+
+        try {
+        // 向 FastAPI 发出 GET 请求,await 表示等收到响应后再往下走
+        const response = await fetch("/api/record/week/report");
+
+        // fetch 收到 404、500 等响应时不会自动抛出错误，所以这里手动检查
+        // 这一行类似 Python 里的 response.raise_for_status()
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        // 解析 JSON 响应，得到包含 status 和 report 的 JavaScript 对象
+        const data = await response.json();
+
+        // 这是三元表达式：如果是备用结果，就加一行提示；否则直接显示正文
+        report.textContent = data.status === "outtime"
+            ? "AI 暂时不可用，以下是原始统计：\\n" + data.report
+            : data.report;
+        } catch (error) {
+        // 请求失败、HTTP 状态异常或 JSON 解析失败时，在页面上显示错误
+        report.textContent = "请求失败：" + error.message;
+        } finally {
+        // 不管成功还是失败，都恢复按钮，让用户可以再次点击
+        button1.disabled = false;
+        }
+    };
+    </script>
+
+
+
+
+
+
+
+    <script>
+        const form = document.querySelector("#record-form");
+        const result = document.querySelector("#save-result");
+        form.onsubmit = async (event) => {
+                event.preventDefault();
+                const subject = document.querySelector("#subject").value.trim();
+                const min = document.querySelector("#min").valueAsNumber;
+                result.textContent = "正在添加……";
+                try {
+                const response3 = await fetch("/api/record",{
+                method:"POST",
+                headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({"subject":subject,"min":min})
+                });  
+
+                if (!response3.ok) throw new Error(`HTTP ${response3.status}`);  
+                result.textContent = "添加成功" ;  
+                await loadweekstats();
+                } catch (error) {
+                result.textContent = "请求失败：" + error.message;
+                } 
+            };
+        </script>
+    
+</body>
+
