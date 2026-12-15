@@ -120,3 +120,16 @@ def week_report(table,db_path = db_path):
     best_min , best_day,_ = max(rows , key= lambda ro: ro[0])
     fact = f"总计学习时间为：{sum_time}；一共学习天数为：{sum_days}；其中学习最长的一天为：{best_day}，该天共学习{best_min}分钟。"
     return fact
+
+def sentence_query(table,day_begin,day_end,subject,db_path=db_path):
+    today = date.today()
+    end = today - timedelta(days=day_end)
+    begin = today - timedelta(days=day_begin)
+    sql = f"SELECT SUM(min) AS time_total ,COUNT(*) FROM {table} WHERE day BETWEEN ? and ? AND subject = ?"
+    conn = sqlite3.connect(db_path)
+    try:
+        cursors = conn.execute(sql,(begin.isoformat(),end.isoformat(),subject))
+        return cursors.fetchall()
+    finally:
+        conn.close()
+

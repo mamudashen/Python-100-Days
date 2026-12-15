@@ -1,11 +1,14 @@
-from fastapi import FastAPI ,HTTPException
-from pydantic import BaseModel ,Field
-from datebase_tools import add_date,select_date,record_list , update_date,delete_date , total_sub ,total_date , total_date_week ,week_report
+from fastapi import FastAPI ,HTTPException ,Body
+from pydantic import BaseModel ,Field , ConfigDict ,ValidationError
+from datebase_tools import add_date,select_date,record_list , update_date,delete_date , total_sub ,total_date , total_date_week ,week_report,sentence_query
 import os
 from openai import OpenAI ,APIConnectionError
 from typing import Literal
 from fastapi.responses import HTMLResponse ,FileResponse
 from pathlib import Path
+import json
+from RAG import retrieve
+
 
 address = Path(__file__).resolve().parent / "home.html"
 
@@ -95,7 +98,96 @@ def get_weekreport():
         return {'status':'success','report':response.output_text}
     except APIConnectionError:
         return {'status':'outtime','report':f"暂时无法生成 AI 周报。以下是本周的学习统计：\n{fact}"}
+
+class SentenceRequest(BaseModel):
+    sentence : str
+
+class ExtractedRecord(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    subject: str = Field(min_length=1)
+    min:int = Field(gt=0,strict=True)
+@app.post('/api/record/sentence')
+def add_sentencereport(record:SentenceRequest):
+    fact = record.sentence.strip()
+    if not fact:
+        return {'status':'empty','report':'没有添加记录'}
+    api_key = os.environ['DEEPSEEK_API_KEY']
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://api.deepseek.com"
+    )
+    try:
+        response2 = client.responses.create(
+            input=fact,
+            instructions="""
+                从学习描述中提取科目和分钟数，只输出合法 JSON，不加 Markdown 或解释。
+                信息完整时输出例如：{"subject": "Python", "min": 30}。
+                分钟数必须是大于 0 的整数。如果缺少科目或时长，只输出 Missing。
+            """,
+            model='deepseek-flash'
+        )
+        if response2.output_text.strip() == 'Missing':
+            return {'status':'empty','report':'信息缺失'}
+        else:
+            date = json.loads(response2.output_text)
+            record = ExtractedRecord.model_validate(date)
+            return {'status':'success','report':record}
+    except (APIConnectionError,json.JSONDecodeError, ValidationError) :
+        return {'status':'outtime','report':f"暂时无法提取学习记录"}
+
+class Query_record(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    day_begin : int = Field(ge=0,strict=True)
+    day_end : int = Field(ge=0,strict=True)
+    subject : str = Field(min_length=1)
+    time : str = Field(min_length=1)
+
+
+@app.post('/api/record/sentence_query')
+def Time_query(time_record : SentenceRequest):
+    fact = time_record.sentence.strip()
+    if not fact:
+        return {'status':'empty','report':'请重新输入'}
+    api_key = os.environ['DEEPSEEK_API_KEY']
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://api.deepseek.com"
+    )
+    try:
+        response3 = client.responses.create(
+            input = fact,
+            instructions="""
+                从描述中提取时间段，即开始时间距离今天的推迟日期和结束时间距离今天的推迟日期以及科目，只输出合法 JSON，不加 Markdown 或解释。
+                信息完整时输出例如：{"time":"距今三天内","day_begin": 6, "day_end": 0,"subject":Python}。
+                结束时间为今天则day_end为0，一周则day_begin为6，即算往前推多少天，必须是不小于 0 的整数。如果缺少科目或时间范围，只输出 Missing。
+                        """,
+            model='deepseek-flash'
+        )
+        if response3.output_text.strip() == 'Missing':
+            return {'status':'empty','report':'信息缺失'}
+        else:
+            date = json.loads(response3.output_text)
+            query_record = Query_record.model_validate(date)
+
+            return {"status":"success","report" : query_record }
+    except (APIConnectionError,json.JSONDecodeError, ValidationError) :
+        return {'status':'outtime','report':f"暂时无法提取学习记录"}
+
+@app.post('/api/record/sentence_query/post_record')
+def SQL_query(record:Query_record):
+    return sentence_query('record',record.day_begin,record.day_end,record.subject)
+
+
+
+        
     
 @app.get('/')
 def home():
     return FileResponse(address,media_type="text/html")
+
+
+
+@app.post("/api/ask")
+def rag(question : str = Body(embed=True)):
+    answer , rag = retrieve(question.strip())
+    return answer ,rag
